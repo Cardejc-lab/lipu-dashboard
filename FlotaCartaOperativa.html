@@ -6,6 +6,7 @@
 </head>
 <body>
 <title>Flota y Carta Operativa</title>
+<meta name="claude:search" content="Tablero de flota y pre carta operativa de Lipu Monterrey: integración de flota contra asignadas, RH contra trinomio, taller, planta contra contrato e histórico semanal. Se filtra por planta y coordinador, se comparan semanas y se descargan en Excel la carta operativa, el ranking y los catálogos. Tablas y gráficas de cascada en verde institucional.">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap">
@@ -342,8 +343,9 @@ const CONFIG = {
   UDN: "Lipu Monterrey",
   unidadNegocio: "LIPU MONTERREY",   /* valor de la columna «Unidad de negocio» del Excel de carta operativa */
   SHEET_ID: "130_M-pzEUv2MJ937Msl7FcSf2WaRpqgv4CC8BCM4rjQ",
+  RH_SHEET_ID: "1dp8x-Ggr-rhwueaEPGkHkMOHhwRrqJ8psKfUatEv-q8",   /* LOGUEO DIARIO LIPU · pestaña SABANA (encabezado en la fila 9); reemplaza a la pestaña RH desde 09-dic-2026 */
   conector: "Google Sheets",
-  hojas: { sabana:["SABANA","A4:CD1000"], rh:["RH","A1:M3000"], trinomio:["TRINOMIO","A1:H3000"], contrato:["CONTRATO","A1:H300"], taller:["TALLER","A1:H1000"] },
+  hojas: { sabana:["SABANA","A4:CD1000"], rh:["SABANA","A9:P3000","RH_SHEET_ID"], trinomio:["TRINOMIO","A1:H3000"], contrato:["CONTRATO","A1:H300"], taller:["TALLER","A1:H1000"] },
   timeoutMs: 15000,
   autoRecargaMin: 10,
   requireSession: false,         /* true cuando exista el portal con login (valida sessionStorage.trx_user) */
@@ -398,10 +400,23 @@ async function fetchT(url){
   const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), CONFIG.timeoutMs);
   try { const r = await fetch(url, {signal:ctl.signal, cache:"no-store"}); if (!r.ok) throw new Error("HTTP " + r.status); return await r.text(); } finally { clearTimeout(t); }
 }
-async function loadRange(key){ const [hoja, rango] = CONFIG.hojas[key]; return getRange(hoja, rango); }
-async function getRange(hoja, rango){
+/* RH en vivo desde LOGUEO DIARIO LIPU. Si no se puede leer (p. ej. en GitHub con la hoja privada), se usa la pestaña RH de PRE TRINOMIO y se avisa. */
+let RH_FALLBACK = "";
+async function loadRH(){
+  RH_FALLBACK = "";
+  try {
+    const v = await loadRange("rh");
+    if (v.slice(0, 5).some(r => /^N[OÓ]MINA$/.test(norm(r[0])))) return v;
+    throw new Error("sin encabezado Nómina");
+  } catch (e) {
+    RH_FALLBACK = (e && (e.message || e.code)) || "sin acceso";
+    return getRange("RH", "A1:M3000");
+  }
+}
+async function loadRange(key){ const [hoja, rango, idKey] = CONFIG.hojas[key]; return getRange(hoja, rango, idKey ? CONFIG[idKey] : CONFIG.SHEET_ID); }
+async function getRange(hoja, rango, sheetId = CONFIG.SHEET_ID){
   if (MCP) {
-    const call = () => MCP.callTool(CONFIG.conector, "get_values", { spreadsheetId: CONFIG.SHEET_ID, range: `${hoja}!${rango}` },
+    const call = () => MCP.callTool(CONFIG.conector, "get_values", { spreadsheetId: sheetId, range: `${hoja}!${rango}` },
       { cache:{ staleTime:60000, gcTime:600000 }, signal: (window.AbortSignal && AbortSignal.timeout) ? AbortSignal.timeout(90000) : undefined });
     let res;
     try { res = await call(); }
@@ -410,7 +425,7 @@ async function getRange(hoja, rango){
     return ((p && p.values) || []).map(r => r.map(c => c === null || c === undefined ? "" : String(c)));
   }
   if (IN_CLAUDE) throw { code:"no_mcp" };   /* dentro de Claude solo se puede leer por el conector */
-  const url = `https://docs.google.com/spreadsheets/d/${CONFIG.SHEET_ID}/gviz/tq?tqx=out:csv&headers=0&sheet=${encodeURIComponent(hoja)}&range=${rango}&t=${Date.now()}`;
+  const url = `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&headers=0&sheet=${encodeURIComponent(hoja)}&range=${rango}&t=${Date.now()}`;
   try { return parseCSV(await fetchT(url)); } catch (e) { await new Promise(r => setTimeout(r, 1200)); return parseCSV(await fetchT(url)); }
 }
 
@@ -456,7 +471,11 @@ function build(raw){
   const odoSet = new Set(units.map(u => u.unidad));
 
   const tr = rowsFrom(raw.trinomio, "PLANTA").rows.map(r => ({ planta:clean(r[0]), coord:clean(r[1]), nomina:nomina(r[2]), nombre:clean(r[3]), ruta:clean(r[4]), unidad:nomina(r[5]), comentarios:clean(r[6]), gerente:clean(r[7]) })).filter(t => t.planta || t.nombre || t.unidad);
-  const rh = rowsFrom(raw.rh, "Nómina").rows.map(r => ({ nomina:nomina(r[0]), nombre:clean(r[1]), fIngreso:parseDate(r[2],"mdy"), antig:clean(r[3]), puesto:clean(r[4]), fUltLog:parseDate(r[5],"mdy"), noLog:num(r[6]), plantaRh:clean(r[7]), jefe:clean(r[8]),
+  /* RH: la fuente nueva (LOGUEO DIARIO LIPU) trae día/mes/año; la pestaña RH vieja y las semanas guardadas antes del 09-dic traen mes/día/año. Se detecta por columna. */
+  const rhRows = rowsFrom(raw.rh, "Nómina").rows;
+  const fmtCol = i => { let dmy = 0, mdy = 0; rhRows.forEach(r => { const m = String(r[i] || "").match(/^(\d{1,2})\/(\d{1,2})\/\d{2,4}/); if (m) { if (+m[1] > 12) dmy++; if (+m[2] > 12) mdy++; } }); return mdy > dmy ? "mdy" : "dmy"; };
+  const fIng = fmtCol(2), fLog = fmtCol(5);
+  const rh = rhRows.map(r => ({ nomina:nomina(r[0]), nombre:clean(r[1]), fIngreso:parseDate(r[2],fIng), antig:clean(r[3]), puesto:clean(r[4]), fUltLog:parseDate(r[5],fLog), noLog:num(r[6]), plantaRh:clean(r[7]), jefe:clean(r[8]),
     tipo:(clean(r[11]) === "0" || clean(r[11]) === "") ? "Activo" : clean(r[11]).replace(/^\d+\s*\)\s*/,""), obs:clean(r[12]) === "0" ? "" : clean(r[12]) })).filter(x => x.nomina || x.nombre);
   const rhSet = new Set(rh.map(x => x.nomina).filter(Boolean));
   /* Conciliación por unidad (ODO vs asignadas con planta, ruta y operador) */
@@ -1892,7 +1911,7 @@ async function load(manual){
     const raw = {};
     msg("Leyendo SABANA (1 de 5)…"); raw.sabana = await loadRange("sabana");
     msg("Leyendo RH, TRINOMIO, CONTRATO, TALLER e índice histórico (5 de 5)…");
-    const rest = ["rh","trinomio","contrato","taller"]; const idxP = loadIndex(); const vals = await Promise.all(rest.map(k => loadRange(k))); rest.forEach((k, i) => raw[k] = vals[i]);
+    const rest = ["rh","trinomio","contrato","taller"]; const idxP = loadIndex(); const vals = await Promise.all(rest.map(k => k === "rh" ? loadRH() : loadRange(k))); rest.forEach((k, i) => raw[k] = vals[i]);
     WEEKS = await idxP;
     if (!raw.sabana.length) throw { code:"tool_error", message:"La pestaña SABANA llegó vacía." };
     msg("Armando el tablero…");
@@ -1903,6 +1922,7 @@ async function load(manual){
     setCorte(SEL ? new Date() : LIVE.t, false);
     try { localStorage.setItem(CACHE_KEY, JSON.stringify({ t:Date.now(), raw })); } catch(e){}
     renderAll();
+    if (RH_FALLBACK) showAlert("info", `<b>RH no se pudo leer en vivo desde «LOGUEO DIARIO LIPU»</b> (${esc(RH_FALLBACK)}). Se usó la pestaña RH de PRE TRINOMIO, que puede estar atrasada. Si abriste el tablero desde GitHub, la hoja nueva debe estar compartida como «cualquiera con el enlace puede ver».`);
   } catch (e) {
     let cached = null; try { cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null"); } catch(x){}
     if (cached && cached.raw && !M) { RAW = cached.raw; M = build(RAW); SOURCE = "copia local"; LIVE = { raw:RAW, M, source:SOURCE, rows:0, t:new Date(cached.t) }; ROWS_READ = Object.values(RAW).reduce((a, r) => a + r.length, 0); setCorte(new Date(cached.t), true); renderAll(); }
