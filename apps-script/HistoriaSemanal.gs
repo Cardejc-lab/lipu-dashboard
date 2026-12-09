@@ -20,7 +20,8 @@ const HIST = {
   indice: "HIST_INDICE",
   fuentes: [
     { k: "SAB", hoja: "SABANA",   desde: 4, cols: 82, dest: "HIST_SABANA" },   // A4:CD (renglón 4 = encabezados)
-    { k: "RH",  hoja: "RH",       desde: 1, cols: 13, dest: "HIST_RH" },       // A1:M
+    { k: "RH",  hoja: "SABANA",   desde: 9, cols: 13, dest: "HIST_RH",          // LOGUEO DIARIO LIPU · SABANA A9:M (desde 09-dic-2026; antes pestaña RH)
+      id: "1dp8x-Ggr-rhwueaEPGkHkMOHhwRrqJ8psKfUatEv-q8" },
     { k: "TRI", hoja: "TRINOMIO", desde: 1, cols: 8,  dest: "HIST_TRINOMIO" }, // A1:H
     { k: "CON", hoja: "CONTRATO", desde: 1, cols: 8,  dest: "HIST_CONTRATO" }, // A1:H
     { k: "TAL", hoja: "TALLER",   desde: 1, cols: 8,  dest: "HIST_TALLER" }    // A1:H
@@ -100,8 +101,8 @@ function guardar_(lunes, tipo) {
     const fila = [sem, fmt_(lunes), fmt_(sumaDias_(lunes, 6)), ahora, tipo];
     const res = [];
     HIST.fuentes.forEach(f => {
-      const sh = ss.getSheetByName(f.hoja);
-      if (!sh) throw new Error(`No existe la pestaña ${f.hoja}.`);
+      const sh = (f.id ? SpreadsheetApp.openById(f.id) : ss).getSheetByName(f.hoja);
+      if (!sh) throw new Error(`No existe la pestaña ${f.hoja}${f.id ? " en la hoja " + f.id : ""}.`);
       const last = sh.getLastRow();
       let vals = last >= f.desde ? sh.getRange(f.desde, 1, last - f.desde + 1, f.cols).getDisplayValues() : [];
       while (vals.length && vals[vals.length - 1].every(c => c === "")) vals.pop();

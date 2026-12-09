@@ -5,6 +5,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
 const SHEET_ID = "130_M-pzEUv2MJ937Msl7FcSf2WaRpqgv4CC8BCM4rjQ";
+const RH_SHEET = { id: "1dp8x-Ggr-rhwueaEPGkHkMOHhwRrqJ8psKfUatEv-q8", gid: "452408254" };   // LOGUEO DIARIO LIPU · SABANA (encabezado fila 9); desde 09-dic-2026 reemplaza a la pestaña RH
 const GID = { TRINOMIO: "1371588970", RH: "1622232217", SABANA: "768875703", CONTRATO: "1747260902" };
 const json = (o: unknown, s = 200) => new Response(JSON.stringify(o), { status: s, headers: { "Content-Type": "application/json" } });
 
@@ -26,10 +27,19 @@ const norm = (v?: string) => up(v).normalize("NFD").replace(/[\u0300-\u036f]/g, 
 const isNoRuta = (r?: string) => { const n = norm(r); return !n || n === "SIN RUTA" || n === "0"; };
 const isVac = (t: string[]) => { const nm = norm(t[3]), n = nom(t[2]); return !n || n === "1000000" || n === "0" || !nm || nm === "0" || /VACANTE/.test(nm); };
 const join = (a: (string | number)[]) => { const u = [...new Set(a.map(String))]; return u.join(" / "); };
-async function hoja(gid: string) {
-  const r = await fetch(`https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=${gid}`, { redirect: "follow" });
+async function hoja(gid: string, sheetId = SHEET_ID) {
+  const r = await fetch(`https://docs.google.com/spreadsheets/d/${sheetId}/export?format=csv&gid=${gid}`, { redirect: "follow" });
   if (!r.ok) throw new Error(`No se pudo leer la hoja gid ${gid} (${r.status}). ¿Sigue compartida con «cualquiera con el enlace»?`);
   return parseCSV(await r.text()).slice(1);
+}
+// RH: primero la hoja nueva (filas desde el encabezado «Nómina»); si no se puede leer (privada), la pestaña RH de PRE TRINOMIO
+async function hojaRH(): Promise<{ rows: string[][]; fuente: string }> {
+  try {
+    const all = await hoja(RH_SHEET.gid, RH_SHEET.id);
+    const i = all.findIndex(r => /^N[OÓ]MINA$/.test(up(r[0])));
+    if (i >= 0 && all.length - i > 50) return { rows: all.slice(i + 1), fuente: "LOGUEO DIARIO LIPU" };
+  } catch (_) { /* sigue al respaldo */ }
+  return { rows: await hoja(GID.RH), fuente: "PRE TRINOMIO · RH (respaldo)" };
 }
 
 Deno.serve(async (req) => {
@@ -38,7 +48,7 @@ Deno.serve(async (req) => {
   const { data: cfg } = await sb.from("carga_config").select("valor").eq("clave", "token_carga_sabana").single();
   if (!cfg || req.headers.get("x-carga-token") !== cfg.valor) return json({ error: "No autorizado" }, 401);
   try {
-    const [trR, rhR, sabR, conR] = await Promise.all([hoja(GID.TRINOMIO), hoja(GID.RH), hoja(GID.SABANA), hoja(GID.CONTRATO)]);
+    const [trR, rhX, sabR, conR] = await Promise.all([hoja(GID.TRINOMIO), hojaRH(), hoja(GID.SABANA), hoja(GID.CONTRATO)]); const rhR = rhX.rows;
     // TRINOMIO: A PLANTA, B COORDINADOR, C NOMINA, D NOMBRE, E RUTA TRIN, F UNIDAD, G COMENTARIOS, H GERENTE
     const tri = new Map<string, string[]>(); trR.forEach(r => { const n = nom(r[2]); if (valida(n) && !tri.has(n)) tri.set(n, r); });
     // RH: A Nómina, B Nombre, C F. ingreso, D Antigüedad, E Puesto, F..G, H Planta, I Jefe
@@ -79,7 +89,7 @@ Deno.serve(async (req) => {
       .or(`cat_actualizado_al.lt.${ahora},cat_actualizado_al.is.null`);
     if (e3) return json({ error: "unidades: " + e3.message }, 500);
     const c = (o: string) => recs.filter(x => x.origen === o).length;
-    return json({ ok: true, actualizado_al: ahora, operadores: recs.length, ambos: c("RH Y TRINOMIO"), solo_rh: c("SOLO RH (sin ruta en TRINOMIO)"), solo_trinomio: c("SOLO TRINOMIO (no está en RH)"), eliminados: count ?? 0,
+    return json({ ok: true, fuente_rh: rhX.fuente, actualizado_al: ahora, operadores: recs.length, ambos: c("RH Y TRINOMIO"), solo_rh: c("SOLO RH (sin ruta en TRINOMIO)"), solo_trinomio: c("SOLO TRINOMIO (no está en RH)"), eliminados: count ?? 0,
       unidades: uRecs.length, unidades_2_rutas: uRecs.filter(x => x.cat_rutas > 1).length, unidades_sin_catalogo_limpiadas: uLimpias ?? 0 });
   } catch (e) { return json({ error: String((e as Error).message || e) }, 502); }
 });
