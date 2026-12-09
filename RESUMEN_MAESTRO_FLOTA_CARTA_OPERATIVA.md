@@ -329,17 +329,20 @@ Un solo Excel, siempre completo (no aplica filtros; sí respeta la semana elegid
   - Casi no se usa todavía. Lo que ya hace referencia a unidades en otros desarrollos **no se sustituyó**.
 
 
-### 9.10 RH en vivo desde LOGUEO DIARIO LIPU — 09-dic-2026
-- La fuente de RH ya **no es la pestaña RH** de PRE TRINOMIO. Ahora es la hoja **LOGUEO DIARIO LIPU** (`1dp8x-Ggr-rhwueaEPGkHkMOHhwRrqJ8psKfUatEv-q8`), pestaña **SABANA** (gid 452408254), con encabezado en la fila 9 y columnas A–P.
+### 9.10 RH en vivo desde LOGUEO DIARIO LIPU — 09-dic-2026 (opción 2: espejo)
+- La fuente de RH es la hoja **LOGUEO DIARIO LIPU** (`1dp8x-Ggr-rhwueaEPGkHkMOHhwRrqJ8psKfUatEv-q8`), pestaña **SABANA** (gid 452408254). Encabezado en la fila 9, columnas A–P.
   - Las columnas A–M son las mismas de RH.
-  - Columnas nuevas: N Status, O Actividad, P Responsable2.
-  - Las fechas vienen como **día/mes/año**; la pestaña RH vieja traía mes/día/año.
-  - Esa hoja se actualiza varias veces al día y es **privada**.
-- Quién lee la hoja nueva:
-  - **SÁBANA de PRE TRINOMIO, columnas N–T:** la fórmula N5 usa `IMPORTRANGE` de `SABANA!A10:M`. Requiere que el dueño pulse "Permitir acceso" una vez; la celda auxiliar está en `RH!O1`.
-  - **Tablero:** `CONFIG.RH_SHEET_ID` y `hojas.rh = SABANA!A9:P`. Detecta el formato de fecha por columna, así que las semanas viejas (m/d) y las nuevas (d/m) se leen bien. Si no puede leer la hoja nueva (GitHub con la hoja privada), usa la pestaña RH de PRE TRINOMIO y muestra un aviso.
-  - **Corte semanal (Apps Script):** `HIST_RH` lee la hoja nueva con `openById`, SABANA desde la fila 9 y 13 columnas. El usuario debe pegar el script nuevo y volver a autorizarlo.
-  - **Supabase `cargar-catalogo-operadores`:** intenta la hoja nueva y, si es privada, usa la pestaña RH (`fuente_rh` en la respuesta). Con la hoja privada, GitHub y Supabase siguen usando la pestaña RH vieja.
+  - Columnas nuevas: N Status, O Actividad, P Responsable2; todavía no se muestran.
+  - Las fechas vienen como **día/mes/año**.
+  - Se actualiza varias veces al día. Es **privada** y así se queda (decisión del usuario).
+- **La pestaña RH de PRE TRINOMIO ya no se llena a mano.** `RH!A1 = IMPORTRANGE(hoja nueva, "SABANA!A9:M")` la mantiene como espejo en vivo. El permiso de IMPORTRANGE se otorgó el 09-dic desde el navegador del usuario.
+- **SÁBANA de PRE TRINOMIO, columnas N–T:** la fórmula N5 lee la hoja nueva directo con `IMPORTRANGE` de `A10:M`.
+- **Tablero:**
+  - con el conector (Claude) lee la hoja nueva directo (`CONFIG.RH_SHEET_ID`, `SABANA!A9:P`);
+  - sin conector (GitHub), o si falla, lee el espejo RH, sin aviso;
+  - detecta por columna si las fechas vienen como d/m o m/d, para que las semanas viejas sigan leyéndose bien.
+- **Corte de los lunes (Apps Script):** sin cambios; sigue copiando la pestaña RH, que ahora es el espejo.
+- **Supabase `cargar-catalogo-operadores`:** intenta la hoja nueva y, como es privada, usa el espejo RH (`fuente_rh` en la respuesta).
 
 ---
 
